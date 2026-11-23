@@ -7,6 +7,9 @@ Two build paths:
   backend to a Windows extension module (no Python source ships) and minifies web
   assets. The engine lives in the UEFN-Ducky checkout, found via ``DUCKY_REPO`` or
   a sibling path.
+- ``--target linux-x86_64|linux-arm64``: the compiled build on that Linux host (Nuitka
+  can't cross-compile). The engine tags ``python_abi`` in the manifest; the zip name
+  carries the target.
 """
 
 from __future__ import annotations
@@ -25,10 +28,10 @@ SKIP_NAMES = {".git", "scripts", "deploy", ".gitignore", "README.md", "__pycache
 SKIP_SUFFIX = {".pyc", ".pyo", ".zip", ".ducky-plugin"}
 
 
-def _prune_superseded_zips(keep: Path | None = None) -> None:
+def _prune_superseded_zips(keep: Path | None = None, pattern: str = "*.ducky-plugin.zip") -> None:
     """Delete every built zip except the one just built (deploy/ is gitignored output)."""
     try:
-        zips = sorted(OUT_DIR.glob("*.ducky-plugin.zip"))
+        zips = sorted(OUT_DIR.glob(pattern))
     except OSError:
         return
     survivor = keep
@@ -109,14 +112,32 @@ def _find_ducky_repo() -> Path:
     )
 
 
-def build_compiled_zip(*, out: Path | None = None, release: bool = False) -> Path:
+TARGETS = ("linux-x86_64", "linux-arm64")
+
+
+def _host_target() -> str:
+    """'linux-x86_64' / 'linux-arm64' on a Linux host, '' elsewhere (Windows builds stay untagged)."""
+    import platform
+
+    arch = platform.machine().lower()
+    arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(arch, arch)
+    return f"linux-{arch}" if sys.platform.startswith("linux") else ""
+
+
+def build_compiled_zip(*, out: Path | None = None, release: bool = False, target: str = "") -> Path:
     """Build a compiled Store zip via the Ducky build engine CLI.
 
     ``release`` bakes the Store license check in, so a Store upload is never unlicensed.
     """
     pid, version = _manifest()
+    host = _host_target()
+    target = target or host
+    if target and target != host:
+        raise SystemExit(f"--target {target} builds on a {target} machine (Nuitka can't cross-compile); "
+                         f"this host is {host or sys.platform}")
+    tag = f"-{target}" if target else ""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    dest = out or (OUT_DIR / f"{pid}-{version}-compiled.ducky-plugin.zip")
+    dest = out or (OUT_DIR / f"{pid}-{version}{tag}-compiled.ducky-plugin.zip")
     repo = _find_ducky_repo()
     ducky_app = repo / "ducky_app"
     env = dict(os.environ)
@@ -124,14 +145,14 @@ def build_compiled_zip(*, out: Path | None = None, release: bool = False) -> Pat
     # One C compiler per core ran an agent terminal out of memory (LLVM ERROR: out of memory):
     # two at a time in Nuitka's low-memory mode fits; DUCKY_NUITKA_JOBS overrides.
     env.setdefault("DUCKY_NUITKA_JOBS", "2")
-    venv = repo / ".venv" / "Scripts" / "python.exe"
+    venv = repo / ".venv" / "bin" / "python" if target else repo / ".venv" / "Scripts" / "python.exe"
     cmd = [str(venv) if venv.is_file() else sys.executable, "-m", "backend.uefn_plugins.compile", str(ROOT), str(dest)]
     if release:
         cmd.append("--release")
     print(f"compiling via {repo}")
     subprocess.run(cmd, cwd=str(ducky_app), env=env, check=True)
     print(f"wrote {dest} ({dest.stat().st_size} bytes)")
-    _prune_superseded_zips(dest)
+    _prune_superseded_zips(dest, f"*{tag}-compiled.ducky-plugin.zip" if target else "*.ducky-plugin.zip")
     return dest
 
 
@@ -144,8 +165,10 @@ if __name__ == "__main__":
         action="store_true",
         help="compile the backend via the Ducky build engine (no Python source ships)",
     )
+    ap.add_argument("--target", choices=TARGETS, default="",
+                    help="Linux compiled build for this host's CPU (implies --compiled)")
     args = ap.parse_args()
-    if args.compiled:
-        build_compiled_zip()
+    if args.compiled or args.target:
+        build_compiled_zip(target=args.target)
     else:
         _prune_superseded_zips(build_zip())
