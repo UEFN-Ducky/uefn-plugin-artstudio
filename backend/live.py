@@ -151,7 +151,10 @@ def _ops(data, doc_id: str) -> list[dict]:
 
 def _push(event: dict) -> None:
     try:
-        from frontend.ui_web.verse_editor.panel_events import push_agent_event
+        try:
+            from backend.plugin_api import push_agent_event
+        except ImportError:  # app older than backend.plugin_api
+            from frontend.ui_web.verse_editor.panel_events import push_agent_event
         push_agent_event(event)
     except Exception:
         pass  # headless (tests, agent host without a window): nobody to show it to

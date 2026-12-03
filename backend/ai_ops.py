@@ -50,7 +50,10 @@ def _providers(api, out_dir):
     """[(label, fn(image_path, prompt, mask_path) -> provider result)] in the order to try."""
     rows = []
     try:
-        from backend.uefn_plugins.host import media_generators  # the app's registry, absent in tests
+        try:
+            from backend.plugin_api import media_generators
+        except ImportError:  # app older than backend.plugin_api
+            from backend.uefn_plugins.host import media_generators  # the app's registry, absent in tests
         for g in media_generators("image_edit"):
             rows.append((g.get("label") or g.get("plugin_id") or "image_edit",
                          lambda img, p, m, fn=g["fn"]: fn(p, image=img, mask=m or None)))

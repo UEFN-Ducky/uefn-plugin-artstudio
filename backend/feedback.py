@@ -63,7 +63,10 @@ def register(api) -> None:
         except Exception:  # noqa: BLE001
             pass
         try:
-            from frontend.ui_web.verse_editor.panel_events import push_agent_event
+            try:
+                from backend.plugin_api import push_agent_event
+            except ImportError:  # app older than backend.plugin_api
+                from frontend.ui_web.verse_editor.panel_events import push_agent_event
             push_agent_event({"type": "artstudio_feedback", "note": note})
         except Exception:  # noqa: BLE001
             pass
